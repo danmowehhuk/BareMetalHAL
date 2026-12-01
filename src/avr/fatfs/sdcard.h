@@ -11,7 +11,8 @@
 // This driver does not configure the SPI bus itself (SCK/MOSI/MISO) -
 // call BareMetalHAL::spiBegin() for that, once, before f_mount(). The
 // bus is shared by every SPI device an application uses, not owned by
-// this SD driver alone.
+// this SD driver alone. Its timeouts use millis(), so call
+// BareMetalHAL::timingInit() before f_mount() too.
 void sdDiskSetCsPin(uint8_t csPin);
 
 #endif

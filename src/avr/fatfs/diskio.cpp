@@ -23,6 +23,8 @@ constexpr uint8_t CMD55  = 55;
 constexpr uint8_t CMD58  = 58;
 constexpr uint8_t ACMD41 = 41;
 
+constexpr uint16_t CMD0_TIMEOUT_MS = 2000;
+
 constexpr uint8_t CT_SD1   = 0x01;
 constexpr uint8_t CT_SD2   = 0x02;
 constexpr uint8_t CT_BLOCK = 0x04;
@@ -68,7 +70,9 @@ uint8_t sendCommand(uint8_t cmd, uint32_t arg) {
 
   deselect();
   select();
-  if (waitReady(500) != 0xFF) return 0xFF;
+  // A card may not drive MISO before CMD0 puts it in SPI mode, so don't
+  // wait for it; disk_initialize() retries CMD0 instead.
+  if (cmd != CMD0 && waitReady(500) != 0xFF) return 0xFF;
 
   uint8_t crc = 0x01;
   if (cmd == CMD0) crc = 0x95;
@@ -122,9 +126,10 @@ DSTATUS disk_initialize(BYTE) {
   // A card that stayed powered through an MCU reset may still be busy with
   // the previous program's transfer, so it can miss the first CMD0.
   uint8_t idle = 0;
-  for (uint8_t attempt = 0; attempt < 10 && idle != 1; attempt++) {
+  uint32_t cmd0Start = millis();
+  do {
     idle = sendCommand(CMD0, 0);
-  }
+  } while (idle != 1 && (millis() - cmd0Start) < CMD0_TIMEOUT_MS);
   if (idle == 1) {
     uint32_t start = millis();
     if (sendCommand(CMD8, 0x1AA) == 1) {
