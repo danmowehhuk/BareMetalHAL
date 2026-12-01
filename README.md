@@ -254,10 +254,13 @@ needs to provide the same names with the same signatures and semantics.
   `/64` - prefer `DIV64`.
 - `void spiBegin(uint8_t sckPin, uint8_t mosiPin, uint8_t misoPin,
   SpiClockDiv div = DIV4, SpiMode mode = MODE0)` - one-time whole-bus
-  setup: configures SCK/MOSI as `OUTPUT` and MISO as `INPUT` (via
-  `GpioHAL::pinMode`), then enables the SPI peripheral as Master,
-  MSB-first. Caller-owned: nothing self-initializes. Call once, not per
-  device - every SPI device on a bus shares these same 3 pins. Which
+  setup: configures SCK/MOSI as `OUTPUT` and MISO as `INPUT_PULLUP`
+  (via `GpioHAL::pinMode`), then enables the SPI peripheral as Master,
+  MSB-first. The pull-up holds MISO high once no device drives it,
+  rather than leaving it floating. It pulls up to VCC; a caller that
+  doesn't want it calls `pinMode(misoPin, INPUT)` after `spiBegin()`.
+  Caller-owned: nothing self-initializes. Call once, not per device -
+  every SPI device on a bus shares these same 3 pins. Which
   physical pins these are is chip-specific; consult the target chip's
   own datasheet, this file makes no assumption and states no example
   mapping.
