@@ -53,11 +53,15 @@ inline void spiConfigure(SpiClockDiv div = SpiClockDiv::DIV4,
 }
 
 // One-time whole-bus setup: configures SCK/MOSI as OUTPUT and MISO as
-// INPUT, then enables the SPI peripheral as Master via spiConfigure()
-// above. Caller-owned, like every other category here - call once, not
-// per device. Every SPI device on this bus shares these same 3 pins;
-// only clock/mode (spiConfigure() above) and chip-select (each
-// device's own driver) are per-device.
+// INPUT_PULLUP, then enables the SPI peripheral as Master via
+// spiConfigure() above. The pull-up holds MISO high once no device
+// drives it, rather than leaving it floating: devices release MISO
+// while deselected, and an SD card doesn't drive it until CMD0 puts it
+// in SPI mode. It pulls up to VCC; a caller that doesn't want it calls
+// pinMode(misoPin, INPUT) after this. Caller-owned, like every other
+// category here - call once, not per device. Every SPI device on this
+// bus shares these same 3 pins; only clock/mode (spiConfigure() above)
+// and chip-select (each device's own driver) are per-device.
 //
 // sckPin/mosiPin/misoPin are packed GpioHAL pin identifiers (see
 // GpioHAL::pin()) - which physical pins these are is chip-specific, so
@@ -82,7 +86,7 @@ inline void spiBegin(uint8_t sckPin, uint8_t mosiPin, uint8_t misoPin,
                       SpiMode mode = SpiMode::MODE0) {
   pinMode(sckPin, OUTPUT);
   pinMode(mosiPin, OUTPUT);
-  pinMode(misoPin, INPUT);
+  pinMode(misoPin, INPUT_PULLUP);
   spiConfigure(div, mode);
 }
 

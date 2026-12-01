@@ -4,10 +4,10 @@
 #   ./build.sh        Build a .hex suitable for flashing to real hardware
 #   ./build.sh -s     Build a .hex suitable for SimulIDE simulation
 #
-# Compile/link smoke test for SpiHAL - proves it links cleanly. Mirrors
-# examples/gpio-basic-avr/build.sh - same toolchain-discovery and -s
-# post-processing, since this is a bare avr-g++ build with no
-# arduino-cli involved, same as that one.
+# Builds the SpiHAL example (see its header for wiring and expected
+# output). Mirrors examples/gpio-basic-avr/build.sh - same
+# toolchain-discovery and -s post-processing, since this is a bare
+# avr-g++ build with no arduino-cli involved, same as that one.
 #
 # The -s (simulator) flag post-processes the .hex to convert extended
 # address records (Intel HEX type 02) to a plain format (type 04) that
