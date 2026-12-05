@@ -5,10 +5,21 @@
 // card SPI-mode protocol directly: CMD0/CMD8/ACMD41 initialization,
 // CMD58 to detect block- vs byte-addressing cards, CMD17/CMD24 for
 // single-block read/write. MMC (non-SD) cards are not supported.
+//
+// CRC checking is on (CMD59): every command carries its CRC7 and every
+// block written its CRC16. An MCU reset doesn't reset the card, so a block
+// write cut short by one leaves the card waiting for the rest of the
+// block, and the bytes the restarted driver clocks out complete it.
+// With CRC on, the card rejects that block instead of writing it.
+//
+// The card stays in CRC mode until it loses power, even through CMD0, so
+// firmware flashed afterwards that sends dummy CRCs (as this driver's
+// earlier versions did) can't start it until the card is power-cycled.
 #include "diskio.h"
 #include "ff.h"
 #include "sdcard.h"
 #include <BareMetalHAL.h>
+#include <util/crc16.h>
 
 using namespace BareMetalHAL;
 
@@ -21,6 +32,7 @@ constexpr uint8_t CMD17  = 17;
 constexpr uint8_t CMD24  = 24;
 constexpr uint8_t CMD55  = 55;
 constexpr uint8_t CMD58  = 58;
+constexpr uint8_t CMD59  = 59;
 constexpr uint8_t ACMD41 = 41;
 
 constexpr uint16_t CMD0_TIMEOUT_MS = 2000;
@@ -62,6 +74,21 @@ uint8_t waitReady(uint16_t timeoutMs) {
   return res;
 }
 
+// The CRC7 of a command's first count bytes, shifted left with the end
+// bit set, ready to send as its last byte.
+uint8_t commandCrc(const uint8_t* bytes, uint8_t count) {
+  uint8_t crc = 0;
+  for (uint8_t i = 0; i < count; i++) {
+    uint8_t b = bytes[i];
+    for (uint8_t bit = 0; bit < 8; bit++) {
+      crc <<= 1;
+      if ((b ^ crc) & 0x80) crc ^= 0x09;  // x^7 + x^3 + 1
+      b <<= 1;
+    }
+  }
+  return (crc << 1) | 1;
+}
+
 uint8_t sendCommand(uint8_t cmd, uint32_t arg) {
   if (cmd == ACMD41) {
     uint8_t r = sendCommand(CMD55, 0);
@@ -74,16 +101,10 @@ uint8_t sendCommand(uint8_t cmd, uint32_t arg) {
   // wait for it; disk_initialize() retries CMD0 instead.
   if (cmd != CMD0 && waitReady(500) != 0xFF) return 0xFF;
 
-  uint8_t crc = 0x01;
-  if (cmd == CMD0) crc = 0x95;
-  if (cmd == CMD8) crc = 0x87;
-
-  spiTransfer(0x40 | cmd);
-  spiTransfer((uint8_t)(arg >> 24));
-  spiTransfer((uint8_t)(arg >> 16));
-  spiTransfer((uint8_t)(arg >> 8));
-  spiTransfer((uint8_t)arg);
-  spiTransfer(crc);
+  uint8_t packet[6] = { (uint8_t)(0x40 | cmd), (uint8_t)(arg >> 24), (uint8_t)(arg >> 16),
+                        (uint8_t)(arg >> 8), (uint8_t)arg, 0 };
+  packet[5] = commandCrc(packet, 5);
+  for (uint8_t b : packet) spiTransfer(b);
 
   uint8_t res;
   uint8_t retries = 10;
@@ -130,7 +151,9 @@ DSTATUS disk_initialize(BYTE) {
   do {
     idle = sendCommand(CMD0, 0);
   } while (idle != 1 && (millis() - cmd0Start) < CMD0_TIMEOUT_MS);
-  if (idle == 1) {
+  // Turns CRC checking on (CMD59, argument 1). A card that refuses it
+  // isn't used: its writes would have no protection from a reset.
+  if (idle == 1 && sendCommand(CMD59, 1) == 1) {
     uint32_t start = millis();
     if (sendCommand(CMD8, 0x1AA) == 1) {
       uint8_t r7[4];
@@ -175,7 +198,9 @@ DRESULT disk_read(BYTE, BYTE* buff, LBA_t sector, UINT count) {
     }
     for (UINT i = 0; i < 512; i++) buff[block * 512 + i] = spiTransfer(0xFF);
     spiTransfer(0xFF);
-    spiTransfer(0xFF); // discard CRC (unused in SPI mode)
+    // Not checked: that would slow every read, and a torn write is what
+    // CRC is on for.
+    spiTransfer(0xFF); // discard CRC
     deselect();
   }
   return RES_OK;
@@ -193,12 +218,18 @@ DRESULT disk_write(BYTE, const BYTE* buff, LBA_t sector, UINT count) {
     }
     select();
     spiTransfer(0xFE); // data start token
-    for (UINT i = 0; i < 512; i++) spiTransfer(buff[block * 512 + i]);
-    spiTransfer(0xFF);
-    spiTransfer(0xFF); // dummy CRC
+    uint16_t crc = 0;
+    for (UINT i = 0; i < 512; i++) {
+      uint8_t b = buff[block * 512 + i];
+      spiTransfer(b);
+      crc = _crc_xmodem_update(crc, b);
+    }
+    spiTransfer((uint8_t)(crc >> 8));
+    spiTransfer((uint8_t)crc);
 
     uint8_t resp = spiTransfer(0xFF);
-    if ((resp & 0x1F) != 0x05) { // data response token, 0bxxx00101 = accepted
+    // Data response token: 0bxxx00101 = accepted, 0bxxx01011 = CRC error.
+    if ((resp & 0x1F) != 0x05) {
       deselect();
       return RES_ERROR;
     }
