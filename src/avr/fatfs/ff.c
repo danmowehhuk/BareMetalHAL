@@ -7082,3 +7082,140 @@ FRESULT f_setcp (
 }
 #endif	/* FF_CODE_PAGE == 0 */
 
+
+
+
+/*-----------------------------------------------------------------------*/
+/* BareMetalHAL additions, declared in ffext.h                           */
+/*-----------------------------------------------------------------------*/
+FRESULT f_getclust (
+	const TCHAR* path,	/* Pointer to the file or directory path */
+	DWORD* sclust		/* Pointer to receive the start cluster */
+)
+{
+	FRESULT res;
+	FATFS *fs;
+	FATFS_DIR dj;
+	DEF_NAMBUF
+
+
+	if (!sclust) return FR_INVALID_PARAMETER;
+	res = mount_volume(&path, &fs, 0);
+	if (res == FR_OK) {
+		dj.obj.fs = fs;
+		INIT_NAMBUF(fs);
+		res = follow_path(&dj, path);
+		if (res == FR_OK && (dj.fn[NSFLAG] & (NS_DOT | NS_NONAME))) res = FR_INVALID_NAME;
+#if FF_FS_EXFAT
+		if (res == FR_OK && fs->fs_type == FS_EXFAT) res = FR_INVALID_PARAMETER;
+#endif
+		if (res == FR_OK) *sclust = ld_clust(fs, dj.dir);
+		FREE_NAMBUF();
+	}
+
+	LEAVE_FF(fs, res);
+}
+
+
+#if !FF_FS_READONLY && FF_FS_MINIMIZE == 0
+
+FRESULT f_unlink_entry (
+	const TCHAR* path	/* Pointer to the file or directory path */
+)
+{
+	FRESULT res;
+	FATFS *fs;
+	FATFS_DIR dj;
+	DEF_NAMBUF
+
+
+	res = mount_volume(&path, &fs, FA_WRITE);
+	if (res == FR_OK) {
+		dj.obj.fs = fs;
+		INIT_NAMBUF(fs);
+		res = follow_path(&dj, path);
+		if (res == FR_OK && (dj.fn[NSFLAG] & (NS_DOT | NS_NONAME))) res = FR_INVALID_NAME;
+#if FF_FS_LOCK
+		if (res == FR_OK) res = chk_share(&dj, 2);
+#endif
+#if FF_FS_EXFAT
+		if (res == FR_OK && fs->fs_type == FS_EXFAT) res = FR_INVALID_PARAMETER;
+#endif
+		if (res == FR_OK && (dj.obj.attr & AM_RDO)) res = FR_DENIED;
+		if (res == FR_OK) {
+			res = dir_remove(&dj);		/* The cluster chain stays allocated */
+			if (res == FR_OK) res = sync_fs(fs);
+		}
+		FREE_NAMBUF();
+	}
+
+	LEAVE_FF(fs, res);
+}
+
+
+#if defined(BAREMETALHAL_FF_TEST_HOOKS)
+FRESULT f_link (
+	const TCHAR* path_old,	/* Pointer to the existing object's path */
+	const TCHAR* path_new	/* Pointer to the second entry's path */
+)
+{
+	FRESULT res;
+	FATFS *fs;
+	FATFS_DIR djo, djn;
+	BYTE buf[SZDIRE], *dir;
+	LBA_t sect;
+	DEF_NAMBUF
+
+
+	get_ldnumber(&path_new);
+	res = mount_volume(&path_old, &fs, FA_WRITE);
+	if (res == FR_OK) {
+		djo.obj.fs = fs;
+		INIT_NAMBUF(fs);
+		res = follow_path(&djo, path_old);
+		if (res == FR_OK && (djo.fn[NSFLAG] & (NS_DOT | NS_NONAME))) res = FR_INVALID_NAME;
+#if FF_FS_LOCK
+		if (res == FR_OK) res = chk_share(&djo, 2);
+#endif
+#if FF_FS_EXFAT
+		if (res == FR_OK && fs->fs_type == FS_EXFAT) res = FR_INVALID_PARAMETER;
+#endif
+		if (res == FR_OK) {
+			/* f_rename's FAT branch, without removing the old entry */
+			memcpy(buf, djo.dir, SZDIRE);
+			memcpy(&djn, &djo, sizeof (FATFS_DIR));
+			res = follow_path(&djn, path_new);
+			if (res == FR_OK) res = FR_EXIST;	/* Even path_old itself */
+			if (res == FR_NO_FILE) {
+				res = dir_register(&djn);
+				if (res == FR_OK) {
+					dir = djn.dir;
+					memcpy(dir + 13, buf + 13, SZDIRE - 13);
+					dir[DIR_Attr] = buf[DIR_Attr];
+					if (!(dir[DIR_Attr] & AM_DIR)) dir[DIR_Attr] |= AM_ARC;
+					fs->wflag = 1;
+					if ((dir[DIR_Attr] & AM_DIR) && djo.obj.sclust != djn.obj.sclust) {
+						sect = clst2sect(fs, ld_clust(fs, dir));
+						if (sect == 0) {
+							res = FR_INT_ERR;
+						} else {
+							res = move_window(fs, sect);
+							dir = fs->win + SZDIRE * 1;
+							if (res == FR_OK && dir[1] == '.') {
+								st_clust(fs, dir, djn.obj.sclust);
+								fs->wflag = 1;
+							}
+						}
+					}
+				}
+			}
+			if (res == FR_OK) res = sync_fs(fs);
+		}
+		FREE_NAMBUF();
+	}
+
+	LEAVE_FF(fs, res);
+}
+#endif	/* BAREMETALHAL_FF_TEST_HOOKS */
+
+#endif	/* !FF_FS_READONLY && FF_FS_MINIMIZE == 0 */
