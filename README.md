@@ -292,24 +292,28 @@ needs to provide the same names with the same signatures and semantics.
 
 **`EepromHAL.h`**
 - `constexpr uint16_t EEPROM_SIZE` - the EEPROM's size in bytes.
+- `constexpr uint8_t EEPROM_ERASED` - an erased byte's value (`0xFF`).
 - `bool eepromIsReady()` - true if no write is in progress.
-- `uint8_t eepromRead(uint16_t address)` - reads a byte; `0xFF` (an
-  erased byte's value) past the end.
+- `uint8_t eepromRead(uint16_t address)` - reads a byte;
+  `EEPROM_ERASED` past the end.
 - `bool eepromReadBlock(uint16_t address, void* dest, uint16_t length)` -
   reads `length` bytes; `false`, reading nothing, for a null `dest` or a
   range that runs past the end.
 - `bool eepromUpdate(uint16_t address, uint8_t value)` - starts writing a
   byte, unless it already holds `value`, and returns without waiting for
-  the write to finish (about 3.4 ms on AVR). `false`, writing nothing,
+  the write to finish (about 3.3 ms on the ATmega2560, timed by its RC
+  oscillator). `false`, writing nothing,
   past the end: the hardware ignores the address's top bits, so such a
   write would land on another byte.
-- Every function waits for a write in progress first, since the hardware
-  can't read or start a write during one. A caller that mustn't wait
+- Every function that reads or writes a byte waits for a write in
+  progress first, since the hardware can't read or start a write during
+  one. A caller that mustn't wait
   checks `eepromIsReady()` first.
 - Not for use from both an ISR and the main program: the functions share
   the EEPROM's registers.
-- Gated on `E2END` (`#ifdef E2END`), as `SpiHAL` is on `SPCR`: a chip
-  without EEPROM doesn't get these functions.
+- Gated on `E2END > 0` (avr-libc defines `E2END` as 0 on a chip without
+  EEPROM), as `SpiHAL` is on `SPCR`: such a chip doesn't get these
+  functions.
 
 ## Using dynamic memory on HAL_AVR
 

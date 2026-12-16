@@ -1,7 +1,8 @@
 // Checks BareMetalHAL's EEPROM category: updating a byte returns while
 // the write is still in progress, an update to the value already there
 // starts no write, bytes read back as written, and addresses past the
-// end are refused.
+// end are refused. Each test first writes a value other than the one it
+// checks, so it also passes when the EEPROM holds an earlier run's values.
 //
 // Prints its results the way TestTool does, so a TestTool runner can
 // read them (9600 baud):
@@ -19,16 +20,17 @@ namespace {
 
   // Far from address 0, which other programs are likelier to use.
   const uint16_t BASE = 0x0F00;
-  // The longest a byte takes to write is 3.4 ms; this allows for the
-  // simulator's timing.
+  // A byte takes about 3.3 ms; this allows for the RC oscillator's
+  // tolerance and the simulator's timing.
   const uint32_t WRITE_TIMEOUT_MS = 10;
+  const uint8_t BLOCK_LENGTH = 16;
 
   bool allPassed = true;
 
-  void report(const char* name, bool passed) {
-    Uart0::print("  ");
+  void report(const FlashStr* name, bool passed) {
+    Uart0::print(F("  "));
     Uart0::print(name);
-    Uart0::println(passed ? " PASSED" : " FAILED");
+    Uart0::println(passed ? F(" PASSED") : F(" FAILED"));
     allPassed = allPassed && passed;
   }
 
@@ -40,35 +42,43 @@ namespace {
     return eepromIsReady();
   }
 
+  uint8_t blockByte(uint8_t i) {
+    return static_cast<uint8_t>(0x10 + i * 7);
+  }
+
   void testUpdateDoesNotWait() {
     bool passed = waitUntilReady() && eepromUpdate(BASE, 0x00) && waitUntilReady();
     passed = passed && eepromUpdate(BASE, 0xA5);
     // Still writing: the update returned without waiting for it.
     passed = passed && !eepromIsReady();
     passed = passed && waitUntilReady() && eepromRead(BASE) == 0xA5;
-    report("Update returns while the byte is written", passed);
+    report(F("Update returns while the byte is written"), passed);
   }
 
   void testUpdateSameValueWritesNothing() {
-    bool passed = eepromUpdate(BASE, 0x3C) && waitUntilReady();
+    bool passed = eepromUpdate(BASE, 0x3C) && waitUntilReady() && eepromRead(BASE) == 0x3C;
     passed = passed && eepromUpdate(BASE, 0x3C) && eepromIsReady();
-    report("Updating to the same value starts no write", passed);
+    report(F("Updating to the same value starts no write"), passed);
   }
 
   void testReadBlock() {
-    const uint8_t length = 16;
     bool passed = true;
     // Each update waits for the one before it.
-    for (uint8_t i = 0; i < length; i++) {
-      passed = passed && eepromUpdate(BASE + 1 + i, static_cast<uint8_t>(0x10 + i * 7));
+    for (uint8_t i = 0; i < BLOCK_LENGTH; i++) {
+      passed = passed && eepromUpdate(BASE + 1 + i, static_cast<uint8_t>(~blockByte(i)));
     }
-    uint8_t block[length];
-    // Reading waits for the last write too.
-    passed = passed && eepromReadBlock(BASE + 1, block, length);
-    for (uint8_t i = 0; i < length; i++) {
-      passed = passed && block[i] == static_cast<uint8_t>(0x10 + i * 7);
+    passed = passed && waitUntilReady();
+    for (uint8_t i = 0; i < BLOCK_LENGTH; i++) {
+      passed = passed && eepromUpdate(BASE + 1 + i, blockByte(i));
     }
-    report("A block reads back as written", passed);
+    // The last byte is still being written, and reading waits for it.
+    passed = passed && !eepromIsReady();
+    uint8_t block[BLOCK_LENGTH];
+    passed = passed && eepromReadBlock(BASE + 1, block, BLOCK_LENGTH);
+    for (uint8_t i = 0; i < BLOCK_LENGTH; i++) {
+      passed = passed && block[i] == blockByte(i);
+    }
+    report(F("A block reads back as written"), passed);
   }
 
   void testLastByte() {
@@ -77,20 +87,24 @@ namespace {
     passed = passed && eepromRead(EEPROM_SIZE - 1) == 0x5A;
     uint8_t block[2] = {};
     passed = passed && eepromReadBlock(EEPROM_SIZE - 2, block, 2) && block[1] == 0x5A;
-    report("The last byte is writable", passed);
+    report(F("The last byte is writable"), passed);
   }
 
   void testPastTheEndRefused() {
-    uint8_t first = eepromRead(0);
-    bool passed = !eepromUpdate(EEPROM_SIZE, static_cast<uint8_t>(first + 1));
-    // The hardware ignores the top address bits, so a write past the
-    // end would land on address 0.
-    passed = passed && eepromIsReady() && eepromRead(0) == first;
-    passed = passed && eepromRead(EEPROM_SIZE) == 0xFF;
+    // The hardware ignores the top address bits, so EEPROM_SIZE + BASE
+    // would land on BASE, which testUpdateSameValueWritesNothing left
+    // holding a byte that isn't EEPROM_ERASED.
+    uint8_t known = eepromRead(BASE);
+    bool passed = known != EEPROM_ERASED;
+    passed = passed && !eepromUpdate(EEPROM_SIZE + BASE, static_cast<uint8_t>(known + 1));
+    passed = passed && eepromIsReady() && eepromRead(BASE) == known;
+    passed = passed && eepromRead(EEPROM_SIZE + BASE) == EEPROM_ERASED;
     uint8_t block[4] = { 1, 2, 3, 4 };
     passed = passed && !eepromReadBlock(EEPROM_SIZE - 2, block, 4) && block[0] == 1;
+    // address + length wraps past 0xFFFF to a small number.
+    passed = passed && !eepromReadBlock(0xFFF0, block, 0x20) && block[0] == 1;
     passed = passed && !eepromReadBlock(0, nullptr, 1);
-    report("Addresses past the end are refused", passed);
+    report(F("Addresses past the end are refused"), passed);
   }
 
 }
@@ -98,13 +112,13 @@ namespace {
 int main() {
   Uart0::begin(9600);
   timingInit();
-  Uart0::println("Running test suite...");
+  Uart0::println(F("Running test suite..."));
   testUpdateDoesNotWait();
   testUpdateSameValueWritesNothing();
   testReadBlock();
   testLastByte();
   testPastTheEndRefused();
-  Uart0::println(allPassed ? "All tests passed!" : "Test suite failed!");
+  Uart0::println(allPassed ? F("All tests passed!") : F("Test suite failed!"));
   while (true) {
   }
 }

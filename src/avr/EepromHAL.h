@@ -5,19 +5,22 @@
 #include <avr/io.h>
 
 // Only chips with EEPROM get these functions, so using them on one
-// without fails at compile time.
-#ifdef E2END
+// without fails at compile time. avr-libc defines E2END as 0 on those.
+#if defined(E2END) && E2END > 0
 
 #include <avr/eeprom.h>
 
-// Writing a byte takes about 3.4 ms. eepromUpdate() starts the write and
-// returns, so a caller that polls eepromIsReady() first never waits. Every
-// function waits for a write in progress before touching the EEPROM; the
-// hardware requires it. None of them may be called from both an ISR and
+// Writing a byte takes about 3.3 ms, timed by the RC oscillator.
+// eepromUpdate() starts the write and returns, so a caller that polls
+// eepromIsReady() first never waits. Every function that reads or writes
+// a byte waits for a write in progress first; the hardware requires it. None of them may be called from both an ISR and
 // the main program.
 namespace BareMetalHAL {
 
 constexpr uint16_t EEPROM_SIZE = E2END + 1;
+
+// An erased byte's value.
+constexpr uint8_t EEPROM_ERASED = 0xFF;
 
 // Returns true if no write is in progress.
 inline bool eepromIsReady() {
@@ -27,9 +30,9 @@ inline bool eepromIsReady() {
 // Reads a byte.
 // Params:
 //   address - 0 to EEPROM_SIZE - 1
-// Returns the byte, or 0xFF (an erased byte's value) past the end.
+// Returns the byte, or EEPROM_ERASED past the end.
 inline uint8_t eepromRead(uint16_t address) {
-  uint8_t value = 0xFF;
+  uint8_t value = EEPROM_ERASED;
   if (address < EEPROM_SIZE) {
     value = eeprom_read_byte(reinterpret_cast<const uint8_t*>(address));
   }
@@ -68,6 +71,6 @@ inline bool eepromUpdate(uint16_t address, uint8_t value) {
 
 }  // namespace BareMetalHAL
 
-#endif  // E2END
+#endif  // E2END > 0
 
 #endif
