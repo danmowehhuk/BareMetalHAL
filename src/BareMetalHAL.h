@@ -18,6 +18,7 @@
 #include "avr/GpioHAL.h"
 #include "avr/TimingHAL.h"
 #include "avr/SpiHAL.h"
+#include "avr/EepromHAL.h"
 #else
 #error "BareMetalHAL: Undefined or unsupported -DHAL_xxx flag"
 #endif
