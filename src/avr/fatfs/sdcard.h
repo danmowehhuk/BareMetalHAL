@@ -13,6 +13,12 @@
 // bus is shared by every SPI device an application uses, not owned by
 // this SD driver alone. Its timeouts use millis(), so call
 // BareMetalHAL::timingInit() before f_mount() too.
+//
+// Besides FatFs's own requests, disk_ioctl(0, MMC_GET_CID, buff) reads the
+// card's 16-byte CID register into buff, in the card's byte order, and
+// checks its CRC. It returns RES_NOTRDY before the card is mounted,
+// RES_PARERR for a null buff, and RES_ERROR if the card doesn't answer or
+// the CRC doesn't match.
 void sdDiskSetCsPin(uint8_t csPin);
 
 #endif

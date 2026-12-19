@@ -4,7 +4,8 @@
 // interface FatFs's ff.c expects (diskio.h). Speaks the standard SD
 // card SPI-mode protocol directly: CMD0/CMD8/ACMD41 initialization,
 // CMD58 to detect block- vs byte-addressing cards, CMD17/CMD24 for
-// single-block read/write. MMC (non-SD) cards are not supported.
+// single-block read/write, CMD10 for the CID register (MMC_GET_CID). MMC
+// (non-SD) cards are not supported.
 //
 // CRC checking is on (CMD59): every command carries its CRC7 and every
 // block written its CRC16. An MCU reset doesn't reset the card, so a block
@@ -27,6 +28,7 @@ namespace {
 
 constexpr uint8_t CMD0   = 0;
 constexpr uint8_t CMD8   = 8;
+constexpr uint8_t CMD10  = 10;
 constexpr uint8_t CMD16  = 16;
 constexpr uint8_t CMD17  = 17;
 constexpr uint8_t CMD24  = 24;
@@ -36,6 +38,8 @@ constexpr uint8_t CMD59  = 59;
 constexpr uint8_t ACMD41 = 41;
 
 constexpr uint16_t CMD0_TIMEOUT_MS = 2000;
+
+constexpr uint8_t CID_SIZE = 16;
 
 constexpr uint8_t CT_SD1   = 0x01;
 constexpr uint8_t CT_SD2   = 0x02;
@@ -121,6 +125,31 @@ bool waitDataToken() {
     token = spiTransfer(0xFF);
   } while (token == 0xFF && (millis() - start) < 200);
   return token == 0xFE;
+}
+
+// Reads the CID register into cid's CID_SIZE bytes. Unlike a block read,
+// it checks the CRC16: the CID is read rarely, and a garbled one can't be
+// told apart from another card's.
+DRESULT readCid(uint8_t* cid) {
+  reclaimBus();
+  DRESULT result = RES_ERROR;
+  if (sendCommand(CMD10, 0) == 0) {
+    select();
+    if (waitDataToken()) {
+      uint16_t crc = 0;
+      for (uint8_t i = 0; i < CID_SIZE; i++) {
+        cid[i] = spiTransfer(0xFF);
+        crc = _crc_xmodem_update(crc, cid[i]);
+      }
+      uint16_t sentCrc = (uint16_t)spiTransfer(0xFF) << 8;
+      sentCrc |= spiTransfer(0xFF);
+      if (sentCrc == crc) {
+        result = RES_OK;
+      }
+    }
+  }
+  deselect();
+  return result;
 }
 
 }  // namespace
@@ -254,6 +283,8 @@ DRESULT disk_ioctl(BYTE, BYTE cmd, void* buff) {
     case GET_SECTOR_SIZE:
       *(WORD*)buff = 512;
       return RES_OK;
+    case MMC_GET_CID:
+      return buff ? readCid((uint8_t*)buff) : RES_PARERR;
     default:
       return RES_PARERR;
   }
